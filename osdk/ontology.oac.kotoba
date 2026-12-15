@@ -1,0 +1,122 @@
+; Pure Kotoba S-form Companion Ontology for cloud-itonami/app-itonami-cloud-itonami-isic-0146
+; Conforms to kotoba/oac/v1 S-form (zero EDN reader tags, Data != Authority).
+; Primary executable OSDK SSOT: osdk/ontology.mts + osdk/runtime.mts
+
+(ontology cloud.itonami.poultryfarmoperations.ontology
+  (:version 1)
+  (:schema-version "kotoba/oac/v1")
+  (:status :active-companion)
+  (:as-of "2026-12-15")
+  (:authority "cloud-itonami/app-itonami-cloud-itonami-isic-0146")
+  (:iri-base "https://itonami.cloud/ns/poultry-farm-operations#")
+
+  (class :poultry-farm-operations/FlockRecord
+    (:extends [:kotoba/Resource])
+    (:implements [:poultry-farm-operations/DomainGovernedArtifact])
+    (:primary-key :poultry-farm-operations/entityId)
+    (:required [:poultry-farm-operations/entityId :poultry-farm-operations/flockName :poultry-farm-operations/populationCount :poultry-farm-operations/mortalityRate :poultry-farm-operations/eggProductionRate :poultry-farm-operations/lastUpdated])
+    (:invariant "populationCount >= 0 && mortalityRate >= 0.0 && mortalityRate <= 100.0")
+    (:meaning "Enforces that population count never drops below zero and mortality rate stays within 0-100 percent bounds."))
+
+  (class :poultry-farm-operations/PoultryFacility
+    (:extends [:kotoba/Resource])
+    (:implements [:poultry-farm-operations/DomainGovernedArtifact])
+    (:primary-key :poultry-farm-operations/entityId)
+    (:required [:poultry-farm-operations/entityId :poultry-farm-operations/facilityName :poultry-farm-operations/capacity :poultry-farm-operations/isActive :poultry-farm-operations/registrationDate])
+    (:invariant "phaseName == 'commit' implies exists governorDecision with decisionOutcome == 'commit' && !isEscalated")
+    (:meaning "Ensures no operation phase can be committed without a corresponding governor decision of outcome 'commit'."))
+
+  (class :poultry-farm-operations/VeterinaryAppointment
+    (:extends [:kotoba/Resource])
+    (:implements [:poultry-farm-operations/DomainGovernedArtifact])
+    (:primary-key :poultry-farm-operations/entityId)
+    (:required [:poultry-farm-operations/entityId :poultry-farm-operations/appointmentDate :poultry-farm-operations/purpose :poultry-farm-operations/isCompleted :poultry-farm-operations/costEstimate])
+    (:invariant "sum(flock.populationCount) <= facility.capacity")
+    (:meaning "Prevents overstocking by ensuring total flock population in a facility does not exceed its registered capacity."))
+
+  (class :poultry-farm-operations/SupplyOrder
+    (:extends [:kotoba/Resource])
+    (:implements [:poultry-farm-operations/DomainGovernedArtifact])
+    (:primary-key :poultry-farm-operations/entityId)
+    (:required [:poultry-farm-operations/entityId :poultry-farm-operations/orderDate :poultry-farm-operations/totalCost :poultry-farm-operations/isFulfilled :poultry-farm-operations/supplyCategory])
+    (:invariant "totalCost > costThreshold implies governorDecision.isEscalated == true")
+    (:meaning "Flags supply orders exceeding a configurable cost threshold for governor review before fulfillment."))
+
+  (class :poultry-farm-operations/GovernorDecision
+    (:extends [:kotoba/Resource])
+    (:implements [:poultry-farm-operations/DomainGovernedArtifact])
+    (:primary-key :poultry-farm-operations/entityId)
+    (:required [:poultry-farm-operations/entityId :poultry-farm-operations/decisionOutcome :poultry-farm-operations/rationale :poultry-farm-operations/decisionTimestamp :poultry-farm-operations/isEscalated])
+    (:invariant "phaseName in ['advise','govern','phase-gate','commit','escalate','hold'] && startedAt ordering matches canonical sequence")
+    (:meaning "Enforces that operation phases follow the canonical sequence: advise -> govern -> phase-gate -> commit | escalate | hold."))
+
+  (class :poultry-farm-operations/OperationPhase
+    (:extends [:kotoba/Resource])
+    (:implements [:poultry-farm-operations/DomainGovernedArtifact])
+    (:primary-key :poultry-farm-operations/entityId)
+    (:required [:poultry-farm-operations/entityId :poultry-farm-operations/phaseName :poultry-farm-operations/startedAt :poultry-farm-operations/completedAt :poultry-farm-operations/isBlocking])
+    (:invariant "Data != Authority; requires VALIDATE_ONLY before execution.")
+    (:meaning "A discrete phase in the poultry-operations lifecycle (advise, govern, phase-gate, commit/escalate/hold)."))
+
+  (relation :poultry-farm-operations/flockHousedInFacility
+    (:from :poultry-farm-operations/FlockRecord)
+    (:to :poultry-farm-operations/PoultryFacility)
+    (:foreign-key :poultry-farm-operations/entityId))
+
+  (relation :poultry-farm-operations/appointmentForFlock
+    (:from :poultry-farm-operations/VeterinaryAppointment)
+    (:to :poultry-farm-operations/FlockRecord)
+    (:foreign-key :poultry-farm-operations/entityId))
+
+  (relation :poultry-farm-operations/supplyOrderedForFacility
+    (:from :poultry-farm-operations/SupplyOrder)
+    (:to :poultry-farm-operations/PoultryFacility)
+    (:foreign-key :poultry-farm-operations/entityId))
+
+  (relation :poultry-farm-operations/governorDecisionOnPhase
+    (:from :poultry-farm-operations/GovernorDecision)
+    (:to :poultry-farm-operations/OperationPhase)
+    (:foreign-key :poultry-farm-operations/entityId))
+
+  (relation :poultry-farm-operations/phaseBelongsToOperation
+    (:from :poultry-farm-operations/OperationPhase)
+    (:to :poultry-farm-operations/PoultryFacility)
+    (:foreign-key :poultry-farm-operations/entityId))
+
+  (action :poultry-farm-operations/register-flock
+    (:target :poultry-farm-operations/FlockRecord)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Create a new flock record with initial population and mortality baseline data."))
+
+  (action :poultry-farm-operations/update-mortality-rate
+    (:target :poultry-farm-operations/FlockRecord)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Record a mortality event and recalculate the cumulative mortality rate for the flock."))
+
+  (action :poultry-farm-operations/schedule-vet-appointment
+    (:target :poultry-farm-operations/VeterinaryAppointment)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Create a new veterinary appointment linked to a flock with date, purpose, and cost estimate."))
+
+  (action :poultry-farm-operations/place-supply-order
+    (:target :poultry-farm-operations/SupplyOrder)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Initiate a procurement order for farm supplies against a facility's needs."))
+
+  (action :poultry-farm-operations/record-governor-decision
+    (:target :poultry-farm-operations/GovernorDecision)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Log a governor decision (commit, escalate, or hold) with rationale for the current operation phase."))
+
+  (action :poultry-farm-operations/advance-operation-phase
+    (:target :poultry-farm-operations/OperationPhase)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Transition the current operation phase to the next phase in the advise-govern-phase-gate cycle."))
+
+)
